@@ -447,7 +447,8 @@ main{padding:14px 16px calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px)}
     scissors: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 12.5 20 20M8.1 8.1 12 12"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v4h-4"/></svg>',
     dice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>',
-    undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 2.6-6.4M3 3v4h4"/></svg>'
+    undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 2.6-6.4M3 3v4h4"/></svg>',
+    printer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 15h12v6H6z"/></svg>'
   };
 
   // ---- shipped price model (used until the feed is fetched) ------------
@@ -777,6 +778,7 @@ main{padding:14px 16px calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px)}
   // ---- helpers ----
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function money(p) { return CONFIG.currency + (p / 100).toFixed(2); }
+  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ""; }
   function whenText(ts) {
     if (!ts) return "";
     var s = Math.floor((Date.now() - ts) / 1000);
@@ -877,6 +879,7 @@ main{padding:14px 16px calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px)}
     var html = '<p class="sectlead">Your week for a family of ' + CONFIG.householdSize + ". Tap a meal to see the recipe, or Swap to change it.</p>";
     html += '<div class="actions" style="margin:0 0 14px">' +
       '<button class="btn primary" data-action="surprise">' + ICON.dice + "Surprise me</button>" +
+      '<button class="btn" data-action="print-pack">' + ICON.printer + "Print the week</button>" +
       (lastTrim ? '<button class="btn" data-action="undo-trim">' + ICON.undo + "Undo</button>" : "") +
       "</div>";
     state.plan.forEach(function (d, di) {
@@ -1139,6 +1142,190 @@ main{padding:14px 16px calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px)}
     var body = filterBar + (list || '<div class="excluded">No recipes match those filters.</div>') +
       (excluded ? '<div class="excluded">' + excluded + " recipe" + (excluded > 1 ? "s" : "") + " hidden by your allergen filters</div>" : "");
     openSheet(head, body);
+  }
+
+  // ---- PRINTABLE WEEK PACK ---------------------------------------------
+  // Builds one self-contained HTML file holding the week at a glance, the
+  // shopping list, and the full method for every meal. No links out, no
+  // internet needed once saved. Opens in any browser and prints to A4.
+
+  var DAY_FULL = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday",
+                   Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
+
+  function packQty(ing) {
+    var q = parseFloat(ing.qty), u = ing.unit || "";
+    if (q == null || !isFinite(q)) return String(ing.qty || "");
+    var n = (Math.round(q * 100) / 100).toString();
+    // "1 tins" is equally jarring on the unit itself.
+    if (q === 1 && /s$/.test(u) && !/ss$/.test(u)) u = u.replace(/s$/, "");
+    return u ? n + " " + u : n;
+  }
+  // "1 onions" reads badly on a printed sheet, so drop the s for a single one.
+  function packItem(ing) {
+    var name = ing.item;
+    if (!ing.unit && parseFloat(ing.qty) === 1 && /s$/.test(name) && !/ss$/.test(name)) {
+      name = name.replace(/ies$/, "y").replace(/s$/, "");
+    }
+    return name;
+  }
+
+  function buildPrintPack() {
+    var b = basket();
+    var when = new Date();
+    var dateStr = when.toLocaleDateString("en-GB",
+      { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+    // Collect every distinct recipe used this week, in the order it appears.
+    var seen = {}, ordered = [];
+    state.plan.forEach(function (d) {
+      ["breakfast", "lunch", "dinner"].forEach(function (sl) {
+        if (d[sl] && !seen[d[sl]]) { seen[d[sl]] = 1; ordered.push(d[sl]); }
+      });
+      (d.snack || []).forEach(function (id) {
+        if (id && !seen[id]) { seen[id] = 1; ordered.push(id); }
+      });
+    });
+
+    // --- page 1: the week at a glance -----------------------------------
+    var grid = '<table class="week"><thead><tr><th>Day</th><th>Breakfast</th>' +
+      "<th>Lunch</th><th>Dinner</th><th>Snacks</th></tr></thead><tbody>";
+    state.plan.forEach(function (d) {
+      var nm = function (id) { return id && RECIPE[id] ? esc(RECIPE[id].name) : "-"; };
+      var snacks = (d.snack || []).filter(Boolean).map(function (id) {
+        return RECIPE[id] ? esc(RECIPE[id].name) : "";
+      }).filter(Boolean).join("<br>");
+      grid += "<tr><th>" + esc(DAY_FULL[d.day] || d.day) + "</th><td>" + nm(d.breakfast) +
+        "</td><td>" + nm(d.lunch) + '</td><td class="dn">' + nm(d.dinner) +
+        "</td><td>" + (snacks || "-") + "</td></tr>";
+    });
+    grid += "</tbody></table>";
+
+    // --- page 2: shopping list, in aisle order --------------------------
+    // visibleZones returns zone ids in the order of the selected store.
+    var shop = "";
+    visibleZones(b.lines).forEach(function (zid) {
+      var zone = ZONE[zid];
+      var lines = b.lines.filter(function (l) { return l.zone === zid && !l.pantry && l.packs > 0; });
+      if (!lines.length) return;
+      shop += '<div class="aisle"><h3>' + esc((zone && zone.label) || zid) + "</h3><ul>";
+      lines.forEach(function (l) {
+        shop += '<li><span class="tick"></span><span class="it">' + esc(l.item) +
+          '</span><span class="qty">' + esc(l.packs + " x " + l.pack) +
+          '</span><span class="pr">' + money(l.lineTotal) + "</span></li>";
+      });
+      shop += "</ul></div>";
+    });
+    var pantryLines = b.lines.filter(function (l) { return l.pantry && l.packs > 0; });
+    if (pantryLines.length) {
+      shop += '<div class="aisle"><h3>Cupboard staples, only if you are out</h3><ul>';
+      pantryLines.forEach(function (l) {
+        shop += '<li><span class="tick"></span><span class="it">' + esc(l.item) +
+          '</span><span class="qty">' + esc(l.packs + " x " + l.pack) +
+          '</span><span class="pr">' + money(l.lineTotal) + "</span></li>";
+      });
+      shop += "</ul></div>";
+    }
+
+    // --- pages 3+: every recipe -----------------------------------------
+    var recipes = ordered.map(function (id) {
+      var r = RECIPE[id];
+      var ings = (r.ingredients || []).map(function (ing) {
+        return "<li><b>" + esc(packQty(ing)) + "</b> " + esc(packItem(ing)) + "</li>";
+      }).join("");
+      var steps = (r.method || []).map(function (s) {
+        return "<li>" + esc(s) + "</li>";
+      }).join("");
+      var mins = (r.prep_min || 0) + (r.cook_min || 0);
+      var tags = (r.tags || []).map(function (t) {
+        return '<span class="tag">' + esc(t.replace(/-/g, " ")) + "</span>";
+      }).join("");
+      return '<article class="rec"><h2>' + esc(r.name) + "</h2>" +
+        '<p class="meta">' + esc(cap(r.category)) + " &middot; serves " + r.serves +
+        (mins ? " &middot; " + mins + " min" : "") +
+        (r.prep_min || r.cook_min ? " (" + (r.prep_min || 0) + " prep, " + (r.cook_min || 0) + " cook)" : "") +
+        "</p>" + (tags ? '<p class="tags">' + tags + "</p>" : "") +
+        '<div class="cols"><div class="ing"><h4>You need</h4><ul>' + ings + "</ul></div>" +
+        '<div class="mth"><h4>Method</h4><ol>' + steps + "</ol></div></div></article>";
+    }).join("");
+
+    var total = money(b.total_p);
+    var perHead = money(Math.round(b.total_p / CONFIG.householdSize / 7));
+
+    return '<!doctype html><html lang="en-GB"><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      "<title>Feed the Week - meal plan and recipes</title><style>" +
+      "*{box-sizing:border-box}" +
+      "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;" +
+      "color:#22201d;line-height:1.5;margin:0;padding:28px;max-width:900px;margin:0 auto;background:#fff}" +
+      "h1{font-size:1.8rem;margin:0 0 2px;letter-spacing:-.02em}" +
+      ".sub{color:#6b6560;font-size:.86rem;margin:0 0 18px}" +
+      ".band{background:#1B7A6B;color:#fff;padding:14px 18px;border-radius:12px;margin:0 0 20px;" +
+      "display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}" +
+      ".band b{font-size:1.35rem;display:block}" +
+      ".band span{font-size:.78rem;opacity:.9}" +
+      "table.week{width:100%;border-collapse:collapse;font-size:.82rem;margin-bottom:8px}" +
+      "table.week th,table.week td{border:1px solid #ddd6cc;padding:7px 9px;text-align:left;vertical-align:top}" +
+      "table.week thead th{background:#f4ede1;font-size:.74rem;text-transform:uppercase;letter-spacing:.04em}" +
+      "table.week tbody th{background:#faf6ee;white-space:nowrap;font-size:.8rem}" +
+      "table.week td.dn{font-weight:600}" +
+      "h2.sec{font-size:1.15rem;margin:26px 0 10px;padding-bottom:6px;border-bottom:2px solid #1B7A6B}" +
+      ".aisle{break-inside:avoid;margin-bottom:12px}" +
+      ".aisle h3{font-size:.76rem;text-transform:uppercase;letter-spacing:.06em;color:#6b6560;" +
+      "margin:0 0 5px;padding-bottom:3px;border-bottom:1px solid #e6ded2}" +
+      ".aisle ul{list-style:none;margin:0;padding:0}" +
+      ".aisle li{display:flex;align-items:center;gap:9px;padding:3px 0;font-size:.85rem}" +
+      ".tick{width:13px;height:13px;border:1.5px solid #b3aaa0;border-radius:3px;flex:0 0 auto}" +
+      ".it{flex:1}.qty{color:#6b6560;font-size:.78rem}" +
+      ".pr{font-variant-numeric:tabular-nums;min-width:52px;text-align:right}" +
+      ".rec{break-inside:avoid;page-break-inside:avoid;border-top:1px solid #e6ded2;padding-top:14px;margin-top:16px}" +
+      ".rec h2{font-size:1.1rem;margin:0 0 2px}" +
+      ".rec .meta{color:#6b6560;font-size:.76rem;margin:0 0 6px}" +
+      ".tags{margin:0 0 8px}" +
+      ".tag{display:inline-block;background:#f4ede1;color:#5c554e;font-size:.68rem;" +
+      "padding:2px 7px;border-radius:20px;margin-right:4px}" +
+      ".cols{display:flex;gap:26px;align-items:flex-start}" +
+      ".ing{flex:0 0 32%}.mth{flex:1}" +
+      ".rec h4{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:#6b6560;margin:0 0 5px}" +
+      ".rec ul,.rec ol{margin:0;padding-left:17px;font-size:.85rem}" +
+      ".rec ul{list-style:none;padding-left:0}" +
+      ".rec ul li{padding:1px 0}.rec ol li{padding:2px 0}" +
+      "footer{margin-top:30px;padding-top:12px;border-top:1px solid #e6ded2;" +
+      "color:#8b837a;font-size:.74rem}" +
+      ".noprint{margin-bottom:18px}" +
+      ".noprint button{background:#1B7A6B;color:#fff;border:0;border-radius:9px;" +
+      "padding:11px 20px;font-size:.92rem;font-weight:600;cursor:pointer}" +
+      "@media print{body{padding:0;max-width:none}.noprint{display:none}" +
+      ".band{background:#fff;color:#22201d;border:2px solid #1B7A6B}" +
+      "h2.sec{page-break-before:always}h2.sec.first{page-break-before:auto}" +
+      "@page{margin:14mm}}" +
+      "@media(max-width:640px){.cols{display:block}.ing{margin-bottom:10px}}" +
+      "</style></head><body>" +
+      '<div class="noprint"><button onclick="window.print()">Print this</button></div>' +
+      "<h1>Feed the Week</h1>" +
+      '<p class="sub">Meal plan for a family of ' + CONFIG.householdSize +
+      ", prepared " + esc(dateStr) + "</p>" +
+      '<div class="band"><div><b>' + total + '</b><span>estimated total at ' + esc(state.store) + "</span></div>" +
+      "<div><b>" + perHead + '</b><span>per person per day</span></div></div>' +
+      '<h2 class="sec first">The week</h2>' + grid +
+      '<h2 class="sec">Shopping list</h2>' + shop +
+      '<h2 class="sec">Recipes</h2>' + recipes +
+      "<footer>Prices are approximate own-brand estimates for " + esc(state.store) +
+      ", not live prices, so treat the total as a guide rather than a receipt. " +
+      "Made with Feed the Week, free from Apps by Dave. No adverts, no account, no data collected.</footer>" +
+      "</body></html>";
+  }
+
+  function downloadPack() {
+    var name = "feed-the-week-" + new Date().toISOString().slice(0, 10) + ".html";
+    try {
+      var blob = new Blob([buildPrintPack()], { type: "text/html;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      toast("Saved. Open it and print from there.");
+    } catch (e) { toast("Could not save the file on this device"); }
   }
 
   // ---- SURPRISE ME -----------------------------------------------------
@@ -1444,6 +1631,7 @@ main{padding:14px 16px calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px)}
       case "tab": state.tab = d.tab; persist(); renderTab(); break;
       case "open-install": openInstall(); break;
       case "surprise": openSurprise(); break;
+      case "print-pack": downloadPack(); break;
       case "surprise-go": surpriseMe(d.mood); break;
       case "close-sheet": closeSheet(); break;
       case "backup": backupNow(); break;

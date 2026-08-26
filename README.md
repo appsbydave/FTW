@@ -19,7 +19,7 @@ This is a website that behaves like an app. You host these files, people open th
 | `icon-192.png`, `icon-512.png` | Home screen icons. |
 | `icon-maskable-512.png` | Android adaptive icon, so it is not letterboxed in a white circle. |
 | `README.md` | This file. Do not delete it, but nobody using the app will see it. |
-| `test.js`, `test-dom.js`, `test-surprise.js` | Tests. Not needed for hosting, but harmless to upload. |
+| `test.js`, `test-dom.js`, `test-surprise.js`, `test-pack.js` | Tests. Not needed for hosting, but harmless to upload. |
 
 ---
 
@@ -118,7 +118,19 @@ The allergen filters are only as good as the recipe library behind them. Right n
 
 ---
 
-## 6. How saving works
+## 6. Print the week
+
+The second button on the Week tab saves the whole plan as a single HTML file: the week as a table, the shopping list in aisle order with tick boxes, and the full ingredients and method for every meal on the plan.
+
+It is one self-contained file. No images to fetch, no stylesheets, no links out. It opens in any browser on any device, works with no internet, and can be emailed or kept on a memory stick. Opening it shows a Print button, which hides itself when printing.
+
+The print layout is set up for A4: each section starts on a fresh page, recipes are told not to split across a page break, and the pine header band drops to a simple outline so it does not drink ink. On a narrow screen the two-column recipe layout collapses to one.
+
+It always reflects the current plan, so generate a week first, then print.
+
+---
+
+## 7. How saving works
 
 The plan is stored on the device, in the browser, under the key `ftw-v2`. Nothing is uploaded anywhere and there is no account.
 
@@ -134,7 +146,7 @@ The app takes several steps to make sure a plan does not disappear:
 
 ---
 
-## 7. Updating the app itself
+## 8. Updating the app itself
 
 Upload the new `index.html` and bump the cache name at the top of `sw.js`:
 
@@ -146,7 +158,7 @@ If you skip that, people already using the app may keep seeing the old version f
 
 ---
 
-## 8. Testing
+## 9. Testing
 
 Two test files, both plain Node, no build step:
 
@@ -154,6 +166,7 @@ Two test files, both plain Node, no build step:
 node test.js            # 45 checks: syntax, recipes, price feed, store pricing model
 node test-dom.js        # 34 checks: boots the real app and walks through it
 node test-surprise.js   # 22 checks: generates 100+ weeks and grades them
+node test-pack.js       # 43 checks: builds a print pack and checks it is complete
 ```
 
 `test-dom.js` needs jsdom once (`npm i -D jsdom`). It boots the actual app, opens a recipe, switches store, checks the prices move, confirms the plan is written to storage, then reloads with the connection cut and confirms everything is still there.
@@ -162,7 +175,7 @@ node test-surprise.js   # 22 checks: generates 100+ weeks and grades them
 
 ---
 
-## 9. If something goes wrong
+## 10. If something goes wrong
 
 **Plans are not saving.** Almost always the app is being opened as a file rather than from its web address, or someone is in a private browsing window. The app says which.
 

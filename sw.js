@@ -1,7 +1,7 @@
 /* Feed the Week service worker.
    App shell is cache-first so the app opens instantly and works with no signal.
    prices.json is never cached, so a fresh price list is always picked up. */
-var CACHE = "ftw-v2.0.1";
+var CACHE = "ftw-v2.0.2";
 var SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
